@@ -1,0 +1,4 @@
+CREATE DATABASE auth;
+CREATE DATABASE test_auth;
+CREATE DATABASE socialmedia;
+CREATE DATABASE test_socialmedia;

@@ -1,0 +1,102 @@
+// #region Imports - Dependencies needed for testing
+import { Test, TestingModule } from '@nestjs/testing';
+import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { DataSource } from 'typeorm';
+import { testConfig } from '../config/test.config';
+import { APP_GUARD } from '@nestjs/core';
+// #endregion
+
+// Add this mock class at the top (after imports)
+class MockAuthGuard {
+  canActivate(context: ExecutionContext) {
+    console.log('Mock AuthGuard called');
+    const req = context.switchToHttp().getRequest();
+    req.user = { sub: 'user-123' };
+    return true;
+  }
+}
+
+export class TestSetup {
+  // #region Properties - What this class manages
+  // The NestJS application instance we'll test against
+  app: INestApplication;
+  // Database connection that lets us clean data between tests
+  dataSource: DataSource;
+  // #endregion
+
+  // #region Setup - Creating and initializing test environment
+  // Static factory method - easier to use than constructor
+  static async create(module: any) {
+    const instance = new TestSetup();
+
+    await instance.init(module);
+    return instance;
+  }
+
+  // Sets up testing module with custom configuration
+  private async init(module: any) {
+    // Create testing module with our app's module
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [module],
+    })
+    // Mock AuthGuard to always allow and inject a user
+    .overrideProvider(APP_GUARD)
+    .useClass(MockAuthGuard)
+    // Replace normal config with test config
+    .overrideProvider(ConfigService)
+    .useValue({
+      get: (key: string) => {
+        if (key.includes('database')) return testConfig.database;
+        if (key.includes('app')) return testConfig.app;
+        if (key.includes('auth')) return testConfig.auth;
+        return null;
+      },
+    })
+    .compile();
+
+    // Create NestJS application
+    this.app = moduleFixture.createNestApplication();
+    this.app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+      }),
+    );
+    // Get database connection
+    this.dataSource = moduleFixture.get(DataSource);
+    // Initialize app (starts servers, connects to db etc.)
+    await this.app.init();
+  }
+  // #endregion
+
+  // #region Database Operations - Managing test data
+  // Cleans all tables between tests
+  async cleanup() {
+    // Get all entity metadata to find table names
+    const entities = this.dataSource.entityMetadatas;
+    // Create list of table names for SQL query
+    const tableNames = entities
+      .map((entity) => `"${entity.tableName}"`)
+      .join(', ');
+    // TRUNCATE removes all data
+    // RESTART IDENTITY resets auto-increment counters
+    // CASCADE handles foreign key relationships
+    await this.dataSource.query(
+      `TRUNCATE ${tableNames} RESTART IDENTITY CASCADE;`,
+    );
+  }
+  // #endregion
+
+  // #region Cleanup - Properly closing everything after tests
+  // Properly close database and app after tests
+  async teardown() {
+    if (this.dataSource) {
+      await this.dataSource.destroy();
+    }
+    if (this.app) {
+      await this.app.close();
+    }
+  }
+  // #endregion
+}
